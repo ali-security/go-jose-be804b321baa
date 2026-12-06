@@ -4,42 +4,32 @@ sudo: false
 
 matrix:
   fast_finish: true
-  allow_failures:
-    - go: tip
 
 go:
-- '1.14.x'
-- '1.15.x'
-- tip
+- '1.20.x'
+- '1.21.x'
 
-go_import_path: gopkg.in/square/go-jose.v2
+go_import_path: gopkg.in/go-jose/go-jose.v2
+
+env:
+  global:
+  - GO111MODULE=on
+  - GOFLAGS=-mod=mod
 
 before_script:
 - export PATH=$HOME/.local/bin:$PATH
 
-before_install:
-# Install encrypted gitcookies to get around bandwidth-limits
-# that is causing Travis-CI builds to fail. For more info, see
-# https://github.com/golang/go/issues/12933
-- openssl aes-256-cbc -K $encrypted_1528c3c2cafd_key -iv $encrypted_1528c3c2cafd_iv -in .gitcookies.sh.enc -out .gitcookies.sh -d || true
-- bash .gitcookies.sh || true
-- go get github.com/wadey/gocovmerge
-- go get github.com/mattn/goveralls
-- go get github.com/stretchr/testify/assert
-- go get github.com/stretchr/testify/require
-- go get github.com/google/go-cmp/cmp
-- go get golang.org/x/tools/cmd/cover || true
-- go get code.google.com/p/go.tools/cmd/cover || true
+install:
+# The v2 branch predates Go modules: resolve the test/tool dependencies as a
+# module pinned to the versions current at the v2.6.2 release (Dec 2023).
+- go mod init gopkg.in/go-jose/go-jose.v2
+- go get golang.org/x/crypto@v0.16.0 github.com/stretchr/testify@v1.8.4 github.com/google/go-cmp@v0.6.0 gopkg.in/alecthomas/kingpin.v2@v2.2.6 github.com/alecthomas/units@v0.0.0-20211218093645-b94a6e3cc137
+- go mod tidy
 - pip install cram --user
 
 script:
-- go test . -v -covermode=count -coverprofile=profile.cov
-- go test ./cipher -v -covermode=count -coverprofile=cipher/profile.cov
-- go test ./jwt -v -covermode=count -coverprofile=jwt/profile.cov
-- go test ./json -v # no coverage for forked encoding/json package
+- bash -c 'set -o pipefail; go test -v -count=1 ./... 2>&1 | tee go-test.log'
 - cd jose-util && go build && PATH=$PWD:$PATH cram -v jose-util.t # cram tests jose-util
 - cd ..
-
-after_success:
-- gocovmerge *.cov */*.cov > merged.coverprofile
-- $HOME/gopath/bin/goveralls -coverprofile merged.coverprofile -service=travis-ci
+- 'echo "Go test summary: $(grep -cE "^[[:space:]]*--- PASS" go-test.log) passed, $(grep -cE "^[[:space:]]*--- FAIL" go-test.log) failed, $(grep -cE "^[[:space:]]*--- SKIP" go-test.log) skipped"'
+- 'awk "/^[[:space:]]*--- SKIP/{print; getline; print}" go-test.log'

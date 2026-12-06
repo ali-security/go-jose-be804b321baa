@@ -1,0 +1,79 @@
+name: seal-build
+
+# Build-and-pack only: the test suite runs on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODULE: github.com/go-jose/go-jose
+      VERSION: v2.6.2+incompatible
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.20.x'
+          cache: false
+
+      - name: Cache module downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-x-mod-v0.14.0
+
+      - name: Compile check
+        run: |
+          go mod init gopkg.in/go-jose/go-jose.v2
+          go get golang.org/x/crypto@v0.16.0 github.com/stretchr/testify@v1.8.4 github.com/google/go-cmp@v0.6.0 gopkg.in/alecthomas/kingpin.v2@v2.2.6 github.com/alecthomas/units@v0.0.0-20211218093645-b94a6e3cc137
+          go mod tidy
+          go build ./...
+          rm go.mod go.sum
+
+      - name: Pack module zip
+        run: |
+          set -euo pipefail
+          # Copy the tree out of the workspace and drop this Seal-only workflow,
+          # so the zip carries exactly the module's own files.
+          SRC="$RUNNER_TEMP/src"
+          mkdir -p "$SRC" "$RUNNER_TEMP/zipper" "$RUNNER_TEMP/out"
+          git ls-files -z | xargs -0 -I{} cp --parents {} "$SRC"/
+          rm -f "$SRC/.github/workflows/seal-build.yml"
+          cd "$RUNNER_TEMP/zipper"
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"log"
+          	"os"
+
+          	"golang.org/x/mod/module"
+          	"golang.org/x/mod/zip"
+          )
+
+          func main() {
+          	m := module.Version{Path: os.Args[1], Version: os.Args[2]}
+          	f, err := os.Create(os.Args[4])
+          	if err != nil {
+          		log.Fatal(err)
+          	}
+          	defer f.Close()
+          	if err := zip.CreateFromDir(f, m, os.Args[3]); err != nil {
+          		log.Fatal(err)
+          	}
+          	log.Printf("created module zip: %s", os.Args[4])
+          }
+          EOF
+          go mod init zipper
+          go get golang.org/x/mod@v0.14.0
+          go run . "$MODULE" "$VERSION" "$SRC" "$RUNNER_TEMP/out/$VERSION.zip"
+          unzip -l "$RUNNER_TEMP/out/$VERSION.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-zip
+          path: ${{ runner.temp }}/out/*.zip
+          if-no-files-found: error

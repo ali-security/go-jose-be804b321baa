@@ -151,7 +151,10 @@ func TestRoundtripsJWSCorruptSignature(t *testing.T) {
 }
 
 func TestSignerWithBrokenRand(t *testing.T) {
-	sigAlgs := []SignatureAlgorithm{RS256, RS384, RS512, PS256, PS384, PS512}
+	// Seal: RS256/RS384/RS512 dropped — since Go 1.20 crypto/rsa PKCS#1 v1.5
+	// signing is deterministic and never reads the rand reader, so a broken
+	// reader no longer makes it fail. The PSS algorithms still consume rand.
+	sigAlgs := []SignatureAlgorithm{PS256, PS384, PS512}
 
 	serializer := func(obj *JSONWebSignature) (string, error) { return obj.CompactSerialize() }
 	corrupter := func(obj *JSONWebSignature) {}
