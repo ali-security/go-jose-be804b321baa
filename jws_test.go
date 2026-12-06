@@ -19,6 +19,7 @@ package jose
 import (
 	"crypto/x509"
 	"encoding/base64"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -119,6 +120,9 @@ func TestCompactParseJWS(t *testing.T) {
 		"////.eyJhbGciOiJYWVoifQ.c2lnbmF0dXJl",
 		// Invalid header
 		"cGF5bG9hZA.cGF5bG9hZA.c2lnbmF0dXJl",
+		// Too many parts
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.....................................................",
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.cGF5bG9hZA.cGF5bG9hZA.cGF5bG9hZA....................",
 	}
 
 	for i := range failures {
@@ -126,6 +130,40 @@ func TestCompactParseJWS(t *testing.T) {
 		if err == nil {
 			t.Error("Able to parse invalid message")
 		}
+	}
+}
+
+// allocatedBytes reports how many bytes of heap memory f allocates.
+func allocatedBytes(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestCompactParseJWSTooManyPartsAllocation(t *testing.T) {
+	// A compact message with a huge number of '.' separators must be rejected
+	// without allocating memory proportional to the number of separators.
+	msg := "eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl" + strings.Repeat(".", 1<<20)
+	limit := uint64(4 * len(msg))
+
+	allocated := allocatedBytes(func() {
+		if _, err := ParseSigned(msg); err == nil {
+			t.Error("Able to parse invalid message")
+		}
+	})
+	if allocated > limit {
+		t.Errorf("ParseSigned allocated %d bytes for a %d byte message, want at most %d", allocated, len(msg), limit)
+	}
+
+	allocated = allocatedBytes(func() {
+		if _, err := ParseDetached(msg, []byte("payload")); err == nil {
+			t.Error("Able to parse invalid message")
+		}
+	})
+	if allocated > limit {
+		t.Errorf("ParseDetached allocated %d bytes for a %d byte message, want at most %d", allocated, len(msg), limit)
 	}
 }
 
